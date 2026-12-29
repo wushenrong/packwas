@@ -1,6 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Samuel Wu
+#
+# SPDX-License-Identifier: MIT
+
 [package]
 name = "packwas"
+description = "Another command line tool for creating Minecraft modpacks, mostly a drop in for packwiz"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.101"
+repository = "https://github.com/wushenrong/packwas"
+license = "MIT"
+keywords = ["minecraft", "packwiz"]
+categories = ["command-line-utilities"]
 
 [dependencies]
+clap = { version = "4.6.10", features = ["derive", "env"] }
+eros = "0.8.1"
+inquire = "0.9.5"
+quick-xml = { version = "0.43.0", features = ["serialize"] }
+reqwest = { version = "0.13.5", features = ["blocking", "json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+strum = { version = "0.28.0", features = ["derive"] }
+toml = "1.2.3"
+url = { version = "2.5.9", features = ["serde"] }
