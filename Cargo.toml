@@ -14,13 +14,19 @@ keywords = ["minecraft", "packwiz"]
 categories = ["command-line-utilities"]
 
 [dependencies]
-clap = { version = "4.6.10", features = ["derive", "env"] }
-eros = "0.8.1"
-inquire = "0.9.5"
-quick-xml = { version = "0.43.0", features = ["serialize"] }
-reqwest = { version = "0.13.5", features = ["blocking", "json"] }
+clap = { version = "4.6", features = ["derive", "env"] }
+data-encoding = "2.11.1"
+digest = "0.11"
+eros = "0.8"
+ignore = "0.4"
+inquire = "0.9"
+md-5 = "0.11"
+quick-xml = { version = "0.43", features = ["serialize"] }
+reqwest = { version = "0.13", features = ["blocking", "json"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-strum = { version = "0.28.0", features = ["derive"] }
-toml = "1.2.3"
-url = { version = "2.5.9", features = ["serde"] }
+sha1 = "0.11"
+sha2 = "0.11"
+strum = { version = "0.28", features = ["derive"] }
+toml = "1.2"
+url = { version = "2.5", features = ["serde"] }

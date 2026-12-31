@@ -1,17 +1,23 @@
+// SPDX-FileCopyrightText: 2019 Packwiz Contributors
 // SPDX-FileCopyrightText: 2026 Samuel Wu
 //
 // SPDX-License-Identifier: MIT
 
 use std::{
     io::{BufReader, BufWriter, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
-use crate::packwas::{formats::hash::HashFormat, loaders::Loaders};
+use crate::packwas::{
+    formats::hash::{HashFormat, hash_file},
+    loaders::Loaders,
+};
+use data_encoding::HEXLOWER;
+use eros::context;
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_PACK_FILE_PATH: &str = "pack.toml";
-pub const DEFAULT_PACK_INDEX_PATH: &str = "index.toml";
+pub const DEFAULT_PACK_FILE: &str = "pack.toml";
+pub const DEFAULT_PACK_INDEX_FILE: &str = "index.toml";
 pub const DEFAULT_PACK_FORMAT: &str = "packwiz:1.1.0";
 pub const DEFAULT_PACK_VERSION: &str = "0.1.0";
 
@@ -29,7 +35,7 @@ pub struct PackFile {
 }
 
 impl PackFile {
-    fn new() -> Self {
+    fn new() -> PackFile {
         PackFile {
             index: PackIndex::new(),
             name: String::new(),
@@ -42,8 +48,16 @@ impl PackFile {
         }
     }
 
-    pub fn builder() -> PackFileBuilder {
-        PackFileBuilder::default()
+    pub fn update_index_file_hash(&mut self, should_hash_file: bool) -> eros::Result<()> {
+        self.index.hash = if should_hash_file {
+            let hash = hash_file(&self.index.hash_format, &self.index.file)?;
+
+            Some(HEXLOWER.encode(&hash))
+        } else {
+            None
+        };
+
+        Ok(())
     }
 
     pub fn from_reader<R: Read>(reader: &mut BufReader<R>) -> eros::Result<PackFile> {
@@ -51,9 +65,14 @@ impl PackFile {
         reader.read_to_string(&mut pack_toml)?;
         let pack_config = toml::from_str(&pack_toml)?;
 
+        // if pack_config.pack_format != DEFAULT_PACK_FORMAT {
+        //     return Err(eros::error!(""));
+        // }
+
         Ok(pack_config)
     }
 
+    #[context("Writing modpack metadata file")]
     pub fn to_writer<W: Write>(&self, writer: &mut BufWriter<W>) -> eros::Result<()> {
         let pack_toml = toml::to_string(&self)?;
         writer.write_all(pack_toml.as_bytes())?;
@@ -65,67 +84,105 @@ impl PackFile {
 
 #[derive(Debug, Default)]
 pub struct PackFileBuilder {
+    index: Option<PackIndex>,
     name: Option<String>,
     mc_version: Option<String>,
     loader: (Loaders, Option<String>),
     author: Option<String>,
     version: Option<String>,
+
+    // Additional modpack options
+    meta_folder: Option<PathBuf>,
+    meta_base_folder: Option<PathBuf>,
 }
 
 impl PackFileBuilder {
+    pub fn new() -> PackFileBuilder {
+        PackFileBuilder::default()
+    }
+
+    #[context("Building modpack meatdata")]
     pub fn build(self) -> eros::Result<PackFile> {
         let mc_version = self
             .mc_version
             .ok_or_else(|| eros::error!("A minecraft version is required"))?;
 
-        let versions_builder = PackVersions::builder().minecraft(&mc_version);
+        let versions_builder = PackVersions::builder().minecraft(mc_version);
 
         let versions = match self.loader {
             (Loaders::None, _) => Ok(versions_builder),
-            (Loaders::Fabric, Some(version)) => Ok(versions_builder.fabric(&version)),
-            (Loaders::Forge, Some(version)) => Ok(versions_builder.forge(&version)),
-            (Loaders::LiteLoader, Some(version)) => Ok(versions_builder.liteloader(&version)),
-            (Loaders::Quilt, Some(version)) => Ok(versions_builder.quilt(&version)),
-            (Loaders::NeoForge, Some(version)) => Ok(versions_builder.neoforge(&version)),
-            (Loaders::Purpur, Some(version)) => Ok(versions_builder.purpur(&version)),
-            (loader, None) => Err(eros::error!("A {} version is required", loader)),
-        }?
-        .build();
+            (Loaders::Fabric, Some(version)) => Ok(versions_builder.fabric(version)),
+            (Loaders::Forge, Some(version)) => Ok(versions_builder.forge(version)),
+            (Loaders::LiteLoader, Some(version)) => Ok(versions_builder.liteloader(version)),
+            (Loaders::Quilt, Some(version)) => Ok(versions_builder.quilt(version)),
+            (Loaders::NeoForge, Some(version)) => Ok(versions_builder.neoforge(version)),
+            (Loaders::Purpur, Some(version)) => Ok(versions_builder.purpur(version)),
+            (loader, None) => Err(eros::error!("A {loader} version is required")),
+        };
+
+        let mut options = PackOptions::default();
+
+        options.meta_folder = self.meta_folder;
+        options.meta_base_folder = self.meta_base_folder;
 
         Ok(PackFile {
-            index: PackIndex::new(),
+            index: self.index.unwrap_or_default(),
             name: self.name.unwrap_or_default(),
             pack_format: String::from(DEFAULT_PACK_FORMAT),
-            versions,
+            versions: versions?.build(),
             author: self.author,
             description: None,
             version: self.version,
-            options: None,
+            options: (options.meta_folder.is_some() && options.meta_base_folder.is_some())
+                .then(|| options),
         })
     }
 
-    pub fn name(mut self, name: &str) -> Self {
-        self.name = Some(name.to_string());
+    pub fn index(mut self, index: PathBuf) -> PackFileBuilder {
+        self.index = Some(PackIndex {
+            file: index,
+            hash_format: HashFormat::SHA256,
+            hash: Some(String::new()),
+        });
         self
     }
 
-    pub fn mc_version(mut self, mc_version: &str) -> Self {
-        self.mc_version = Some(mc_version.to_string());
+    pub fn name(mut self, name: String) -> PackFileBuilder {
+        self.name = Some(name);
         self
     }
 
-    pub fn loader(mut self, loader: Loaders, loader_version: &str) -> Self {
-        self.loader = (loader, Some(loader_version.to_string()));
+    pub fn mc_version(mut self, mc_version: String) -> PackFileBuilder {
+        self.mc_version = Some(mc_version);
         self
     }
 
-    pub fn author(mut self, author: &str) -> Self {
-        self.author = (!author.is_empty()).then(|| author.to_string());
+    pub fn loader(mut self, loader: Loaders, loader_version: String) -> PackFileBuilder {
+        self.loader = (loader, Some(loader_version));
         self
     }
 
-    pub fn version(mut self, version: &str) -> Self {
-        self.version = Some(version.to_string());
+    pub fn author(mut self, author: String) -> PackFileBuilder {
+        self.author = (!author.is_empty()).then(|| author);
+        self
+    }
+
+    pub fn version(mut self, version: String) -> PackFileBuilder {
+        self.version = Some(version);
+        self
+    }
+
+    pub fn meta_folder(mut self, meta_folder: Option<PathBuf>) -> PackFileBuilder {
+        self.meta_base_folder = meta_folder;
+        self
+    }
+
+    pub fn meta_base_folder(mut self, meta_base_folder: PathBuf) -> PackFileBuilder {
+        self.meta_base_folder = if meta_base_folder.as_path() != Path::new(".") {
+            Some(meta_base_folder)
+        } else {
+            None
+        };
         self
     }
 }
@@ -135,26 +192,26 @@ impl PackFileBuilder {
 struct PackIndex {
     file: PathBuf,
     hash_format: HashFormat,
-    hash: String,
+    hash: Option<String>,
 }
 
 impl Default for PackIndex {
-    fn default() -> Self {
-        Self::new()
+    fn default() -> PackIndex {
+        PackIndex::new()
     }
 }
 
 impl PackIndex {
-    fn new() -> Self {
-        Self {
-            file: PathBuf::from(DEFAULT_PACK_INDEX_PATH),
+    fn new() -> PackIndex {
+        PackIndex {
+            file: PathBuf::from(DEFAULT_PACK_INDEX_FILE),
             hash_format: HashFormat::new(),
-            hash: String::new(),
+            hash: Some(String::new()),
         }
     }
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Default)]
 struct PackVersions {
     minecraft: String,
     fabric: Option<String>,
@@ -165,23 +222,9 @@ struct PackVersions {
     purpur: Option<String>,
 }
 
-impl Default for PackVersions {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl PackVersions {
-    fn new() -> Self {
-        PackVersions {
-            minecraft: String::new(),
-            fabric: None,
-            forge: None,
-            liteloader: None,
-            quilt: None,
-            neoforge: None,
-            purpur: None,
-        }
+    fn new() -> PackVersions {
+        PackVersions::default()
     }
 
     fn builder() -> PackVersionsBuilder {
@@ -213,39 +256,39 @@ impl PackVersionsBuilder {
         }
     }
 
-    fn minecraft(mut self, minecraft: &str) -> Self {
-        self.minecraft = minecraft.to_string();
+    fn minecraft(mut self, minecraft: String) -> PackVersionsBuilder {
+        self.minecraft = minecraft;
         self
     }
 
-    fn fabric(mut self, fabric: &str) -> Self {
-        self.fabric = Some(fabric.to_string());
+    fn fabric(mut self, fabric: String) -> PackVersionsBuilder {
+        self.fabric = Some(fabric);
         self
     }
-    fn forge(mut self, forge: &str) -> Self {
-        self.forge = Some(forge.to_string());
+    fn forge(mut self, forge: String) -> PackVersionsBuilder {
+        self.forge = Some(forge);
         self
     }
-    fn liteloader(mut self, liteloader: &str) -> Self {
-        self.liteloader = Some(liteloader.to_string());
+    fn liteloader(mut self, liteloader: String) -> PackVersionsBuilder {
+        self.liteloader = Some(liteloader);
         self
     }
-    fn quilt(mut self, quilt: &str) -> Self {
-        self.quilt = Some(quilt.to_string());
+    fn quilt(mut self, quilt: String) -> PackVersionsBuilder {
+        self.quilt = Some(quilt);
         self
     }
-    fn neoforge(mut self, neoforge: &str) -> Self {
-        self.neoforge = Some(neoforge.to_string());
+    fn neoforge(mut self, neoforge: String) -> PackVersionsBuilder {
+        self.neoforge = Some(neoforge);
         self
     }
 
-    fn purpur(mut self, purpur: &str) -> Self {
-        self.purpur = Some(purpur.to_string());
+    fn purpur(mut self, purpur: String) -> PackVersionsBuilder {
+        self.purpur = Some(purpur);
         self
     }
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Default)]
 #[serde(rename_all = "kebab-case")]
 struct PackOptions {
     acceptable_game_versions: Option<Vec<String>>,

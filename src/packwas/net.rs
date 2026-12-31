@@ -12,6 +12,7 @@ const APP_USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION")
 );
 
+#[context("Unable to create HTTP client")]
 fn create_http_request_client() -> eros::Result<reqwest::blocking::Client> {
     let client = reqwest::blocking::Client::builder()
         .user_agent(APP_USER_AGENT)
@@ -20,7 +21,7 @@ fn create_http_request_client() -> eros::Result<reqwest::blocking::Client> {
     Ok(client)
 }
 
-#[context("Unable to fetch {}", url)]
+#[context("Unable to fetch XML: {url}")]
 pub fn fetch_xml_manifest<R>(url: &str) -> eros::Result<R>
 where
     R: for<'de> serde::Deserialize<'de>,
@@ -32,7 +33,7 @@ where
     Ok(manifest)
 }
 
-#[context("Unable to fetch {}", url)]
+#[context("Unable to fetch JSON: {url}")]
 pub fn fetch_json_manifest<R>(url: &str) -> eros::Result<R>
 where
     R: for<'de> serde::Deserialize<'de>,

@@ -20,6 +20,10 @@ impl MCVersionManifest {
         self.latest.release.as_str()
     }
 
+    pub fn get_latest_snapshot_version(&self) -> &str {
+        self.latest.snapshot.as_str()
+    }
+
     pub fn is_version_valid(&self, version_id: &str) -> bool {
         self.versions.iter().any(|version| version.id == version_id)
     }

@@ -7,6 +7,8 @@ use url::Url;
 
 use crate::packwas::formats::hash::HashFormat;
 
+pub const MOD_FILE_EXTENSION: &str = ".pw.toml";
+
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
 enum ModSide {
