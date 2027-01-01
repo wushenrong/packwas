@@ -3,18 +3,15 @@
 //
 // SPDX-License-Identifier: MIT
 
-use std::{
-    io::{BufReader, BufWriter, Read, Write},
-    path::{Path, PathBuf},
-};
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use crate::packwas::{
-    formats::hash::{HashFormat, hash_file},
-    loaders::Loaders,
-};
 use data_encoding::HEXLOWER;
 use eros::context;
 use serde::{Deserialize, Serialize};
+
+use crate::formats::hash::{HashFormat, hash_file};
+use crate::loaders::Loaders;
 
 pub const DEFAULT_PACK_FILE: &str = "pack.toml";
 pub const DEFAULT_PACK_INDEX_FILE: &str = "index.toml";
@@ -34,8 +31,14 @@ pub struct PackFile {
     options: Option<PackOptions>,
 }
 
+impl Default for PackFile {
+    fn default() -> PackFile {
+        PackFile::new()
+    }
+}
+
 impl PackFile {
-    fn new() -> PackFile {
+    pub fn new() -> PackFile {
         PackFile {
             index: PackIndex::new(),
             name: String::new(),
@@ -48,8 +51,8 @@ impl PackFile {
         }
     }
 
-    pub fn update_index_file_hash(&mut self, should_hash_file: bool) -> eros::Result<()> {
-        self.index.hash = if should_hash_file {
+    pub fn update_index_file_hash(&mut self, should_hash_index_file: bool) -> eros::Result<()> {
+        self.index.hash = if should_hash_index_file {
             let hash = hash_file(&self.index.hash_format, &self.index.file)?;
 
             Some(HEXLOWER.encode(&hash))
@@ -60,26 +63,41 @@ impl PackFile {
         Ok(())
     }
 
-    pub fn from_reader<R: Read>(reader: &mut BufReader<R>) -> eros::Result<PackFile> {
-        let mut pack_toml = String::new();
-        reader.read_to_string(&mut pack_toml)?;
-        let pack_config = toml::from_str(&pack_toml)?;
-
-        // if pack_config.pack_format != DEFAULT_PACK_FORMAT {
-        //     return Err(eros::error!(""));
-        // }
-
-        Ok(pack_config)
+    pub fn get_index_file(&self) -> &Path {
+        &self.index.file
     }
 
-    #[context("Writing modpack metadata file")]
-    pub fn to_writer<W: Write>(&self, writer: &mut BufWriter<W>) -> eros::Result<()> {
-        let pack_toml = toml::to_string(&self)?;
-        writer.write_all(pack_toml.as_bytes())?;
-        writer.flush()?;
+    pub fn get_internal_hashes_preference(&self) -> bool {
+        let Some(options) = &self.options else {
+            return true;
+        };
 
-        Ok(())
+        let Some(no_internal_hashes) = options.no_internal_hashes else {
+            return true;
+        };
+
+        return !no_internal_hashes;
     }
+}
+
+#[context("Reading modpack metadata file")]
+pub fn read_modpack_from_file<P: AsRef<Path>>(file_path: P) -> eros::Result<PackFile> {
+    let pack_toml = fs::read_to_string(file_path)?;
+    let pack_config = toml::from_str(&pack_toml)?;
+
+    Ok(pack_config)
+}
+
+#[context("Writing modpack metadata file")]
+pub fn write_modpack_to_file<P: AsRef<Path>>(
+    pack_file: &PackFile,
+    file_path: P,
+) -> eros::Result<()> {
+    let pack_toml = toml::to_string(pack_file)?;
+
+    fs::write(file_path, pack_toml)?;
+
+    Ok(())
 }
 
 #[derive(Debug, Default)]

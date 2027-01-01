@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::packwas::formats::hash::HashFormat;
+use crate::formats::hash::HashFormat;
 
 pub const MOD_FILE_EXTENSION: &str = ".pw.toml";
 

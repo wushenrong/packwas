@@ -3,23 +3,20 @@
 //
 // SPDX-License-Identifier: MIT
 
-use std::{
-    io::{BufReader, BufWriter, Read, Write},
-    path::{Path, PathBuf},
-};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use data_encoding::HEXLOWER;
 use eros::context;
-use ignore::{
-    WalkBuilder,
-    overrides::{Override, OverrideBuilder},
-};
 use serde::{Deserialize, Serialize};
 
-use crate::packwas::formats::{
-    hash::{HashFormat, hash_file},
-    mod_pw::MOD_FILE_EXTENSION,
-};
+use ignore::WalkBuilder;
+use ignore::overrides::{Override, OverrideBuilder};
+
+use crate::formats::hash;
+use crate::formats::hash::HashFormat;
+
+use crate::formats::mod_pw::MOD_FILE_EXTENSION;
 
 const PACKWIZ_IGNORE_FILE: &str = ".packwizignore";
 
@@ -96,7 +93,7 @@ impl IndexFile {
                     None => &self.hash_format,
                 };
 
-                let hash = hash_file(hash_algo, &entry.file)?;
+                let hash = hash::hash_file(hash_algo, &entry.file)?;
 
                 Some(HEXLOWER.encode(&hash))
             } else {
@@ -116,24 +113,23 @@ impl IndexFile {
 
         Ok(self)
     }
+}
 
-    pub fn from_reader<R: Read>(reader: &mut BufReader<R>) -> eros::Result<IndexFile> {
-        let mut index_toml = String::new();
-        reader.read_to_string(&mut index_toml)?;
-        let pack_index = toml::from_str(&index_toml)?;
+#[context("Reading modpack index file")]
+pub fn read_index_from_file<P: AsRef<Path>>(file_path: P) -> eros::Result<IndexFile> {
+    let index_toml = fs::read_to_string(file_path)?;
+    let pack_index = toml::from_str(&index_toml)?;
 
-        Ok(pack_index)
-    }
+    Ok(pack_index)
+}
 
-    #[context("Writing modpack index file")]
-    pub fn to_writer<W: Write>(&self, writer: &mut BufWriter<W>) -> eros::Result<()> {
-        let index_toml = toml::to_string(self)?;
+#[context("Writing modpack index file")]
+pub fn write_index_to_file<P: AsRef<Path>>(index: &IndexFile, file_path: P) -> eros::Result<()> {
+    let index_toml = toml::to_string(index)?;
 
-        writer.write_all(index_toml.as_bytes())?;
-        writer.flush()?;
+    fs::write(file_path, index_toml)?;
 
-        Ok(())
-    }
+    Ok(())
 }
 
 #[derive(Deserialize, Serialize, Debug, Default)]

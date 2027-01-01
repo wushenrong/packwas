@@ -3,13 +3,16 @@
 //
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, error, fmt, str};
+use std::collections::HashMap;
+use std::error;
+use std::fmt;
 
+use eros::context;
 use serde::Deserialize;
 use strum::{Display, EnumString};
 use url::Url;
 
-use crate::packwas::net::{fetch_json_manifest, fetch_xml_manifest};
+use crate::net;
 
 const FABRIC_MANIFEST_URL: &str =
     "https://maven.fabricmc.net/net/fabricmc/fabric-loader/maven-metadata.xml";
@@ -117,19 +120,15 @@ impl LoaderManifest {
                 // Notes from packwiz
                 // NeoForge reused Forge's versioning scheme for 1.20.1, but moved to their own versioning scheme for 1.20.2 and above
                 if let "1.20.1" = mc_version {
-                    let neoforge_version = metadata
-                        .versioning
-                        .latest
-                        .split_once('-')
-                        .expect("NeoForge version string for Minecraft 1.20.1 should be formatted as `mcVersion-neoforgeVersion`");
-
-                    if let ("1.20.1", forge_version) = neoforge_version {
-                        Ok(String::from(forge_version))
-                    } else {
-                        Err(eros::error!(
+                    let Some(("1.20.1", forge_version)) =
+                        metadata.versioning.latest.split_once('-')
+                    else {
+                        return Err(eros::error!(
                             "No compatible NeoForge version for given Minecraft version {mc_version}"
-                        ))
-                    }
+                        ));
+                    };
+
+                    Ok(String::from(forge_version))
                 } else if mc_version.starts_with("1.") {
                     get_old_neoforge_version(mc_version, &metadata.versioning.versions)
                 } else {
@@ -194,9 +193,9 @@ fn get_forge_version(
     // each version is formatted like `mcVersion-forgeVersion`
     // eg: `1.18.1-39.0.18`
     for release in &forge_versions.version {
-        let (mc_version, forge_version) = release
-            .split_once('-')
-            .expect("Forge version string should be formatted as `mcVersion-forgeVersion`");
+        let Some((mc_version, forge_version)) = release.split_once('-') else {
+            continue;
+        };
 
         if given_mc_version == mc_version {
             return Ok(String::from(forge_version));
@@ -218,9 +217,9 @@ fn get_liteloader_version(
     // eg: `1.12.2-SNAPSHOT`
     // (yes, it appears like liteloader only has a single version per mc version)
     for release in &liteloader_versions.version {
-        let (mc_version, _) = release
-            .split_once('-')
-            .expect("LiteLoader version string should be formatted as `mcVersion-SNAPSHOT`");
+        let Some((mc_version, "-SNAPSHOT")) = release.split_once('-') else {
+            continue;
+        };
 
         if given_mc_version == mc_version {
             return Ok(release.clone());
@@ -241,33 +240,53 @@ fn get_new_neoforge_version(
     // If minecraft versions are in the form of year.major.minor-(pre-release),
     // then neoforge versions are in the form of year.major.minor.x(nf-pre-release)+(pre-release)
     // Eg, for minecraft 26.1-snapshot-6, neoforge has versions 26.1.0.0-alpha.9+snapshot-6 and 26.1.0.0-alpha.10+snapshot-6
+    let mut mc_version_split = given_mc_version.splitn(3, '.');
 
-    let mc_version_split: Vec<&str> = given_mc_version.splitn(3, '.').collect();
-
-    if mc_version_split.len() < 2 {
+    let (Some(year), Some(major), minor_or_prerelease, None) = (
+        mc_version_split.next(),
+        mc_version_split.next(),
+        mc_version_split.next(),
+        mc_version_split.next(),
+    ) else {
         return Err(eros::error!(
             "No compatible NeoForge version for the given Minecraft version {given_mc_version}"
         ));
-    }
+    };
 
-    let year = mc_version_split[0];
-    let mut major = mc_version_split[1];
-    let mut minor = "0";
-    let prerelease;
+    let (major, minor, prerelease) = match minor_or_prerelease {
+        Some(patch_string) => {
+            let mut patch_split = patch_string.split("-");
+            let (Some(minor), prerelease, _) =
+                (patch_split.next(), patch_split.next(), patch_split.next())
+            else {
+                return Err(eros::error!(
+                    "No compatible NeoForge version for the given Minecraft version {given_mc_version}"
+                ));
+            };
 
-    if mc_version_split.len() == 3 {
-        let minor_split: Vec<&str> = mc_version_split[2].split('-').collect();
+            (major, minor, prerelease)
+        }
+        None => {
+            let mut major_split = major.split("-");
 
-        minor = minor_split[0];
-        prerelease = minor_split[1];
-    } else {
-        let major_split: Vec<&str> = mc_version_split[1].split('-').collect();
+            let (Some(major), prerelease, None) =
+                (major_split.next(), major_split.next(), major_split.next())
+            else {
+                return Err(eros::error!(
+                    "No compatible NeoForge version for the given Minecraft version {given_mc_version}"
+                ));
+            };
 
-        major = major_split[0];
-        prerelease = major_split[1];
-    }
+            // match prerelease {
+            //     Some(rel) => (major, "0", rel),
+            //     None => (major, "0", ""),
+            // }
+            (major, "0", prerelease)
+        }
+    };
 
-    let version_prefix = year.to_string() + "." + major + "." + minor;
+    let version_prefix = format!("{year}.{major}.{minor}");
+    let prerelease = prerelease.unwrap_or_default();
 
     for release in &neoforge_versions.version {
         if release.starts_with(&version_prefix) && release.ends_with(&prerelease) {
@@ -290,23 +309,20 @@ fn get_old_neoforge_version(
     // Eg, for minecraft 1.20.6, neoforge version 20.6.2 and 20.6.83-beta would both be valid versions
     // for minecraft 1.20.2, neoforge version 20.2.23-beta
     // for minecraft 1.21, neoforge version 21.0.143 would be valid
+    let mut mc_version_split = given_mc_version.splitn(3, '.');
 
-    let mc_version_split: Vec<&str> = given_mc_version.splitn(3, '.').collect();
-
-    if mc_version_split.len() < 2 {
+    let (Some(mc_major), mc_minor, None) = (
+        mc_version_split.next(),
+        mc_version_split.next(),
+        mc_version_split.next(),
+    ) else {
         return Err(eros::error!(
             "No compatible NeoForge version for the given Minecraft version {given_mc_version}"
         ));
-    }
-
-    let mc_major = mc_version_split[1];
-    let mc_minor = if mc_version_split.len() > 2 {
-        mc_version_split[2]
-    } else {
-        "0"
     };
 
-    let version_prefix = mc_major.to_string() + "." + mc_minor + ".";
+    let mc_minor = mc_minor.unwrap_or("0");
+    let version_prefix = format!("{mc_major}.{mc_minor}.");
 
     for release in &neoforge_versions.version {
         if release.starts_with(&version_prefix) {
@@ -365,25 +381,25 @@ struct PurpurBuilds {
 }
 
 fn fetch_fabric_manifest() -> eros::Result<LoaderManifest> {
-    let manifest = fetch_xml_manifest(FABRIC_MANIFEST_URL)?;
+    let manifest = net::fetch_xml_manifest(FABRIC_MANIFEST_URL)?;
 
     Ok(LoaderManifest::Fabric(manifest))
 }
 
 fn fetch_forge_manifest() -> eros::Result<LoaderManifest> {
-    let manifest = fetch_xml_manifest(FORGE_MANIFEST_URL)?;
+    let manifest = net::fetch_xml_manifest(FORGE_MANIFEST_URL)?;
 
     Ok(LoaderManifest::Forge(manifest))
 }
 
 fn fetch_liteloader_manifest() -> eros::Result<LoaderManifest> {
-    let manifest = fetch_xml_manifest(LITELOADER_MANIFEST_URL)?;
+    let manifest = net::fetch_xml_manifest(LITELOADER_MANIFEST_URL)?;
 
     Ok(LoaderManifest::LiteLoader(manifest))
 }
 
 fn fetch_quilt_manifest() -> eros::Result<LoaderManifest> {
-    let manifest = fetch_xml_manifest(QUILT_MANIFEST_URL)?;
+    let manifest = net::fetch_xml_manifest(QUILT_MANIFEST_URL)?;
 
     Ok(LoaderManifest::Quilt(manifest))
 }
@@ -394,7 +410,7 @@ fn fetch_neoforge_manifest(mc_version: &str) -> eros::Result<LoaderManifest> {
         _ => NEOFORGE_NEW_MANIFEST_URL,
     };
 
-    let manifest = fetch_xml_manifest(manifest_url)?;
+    let manifest = net::fetch_xml_manifest(manifest_url)?;
 
     Ok(LoaderManifest::NeoForge(manifest))
 }
@@ -405,7 +421,7 @@ fn fetch_purpur_manifest(mc_version: &str) -> eros::Result<LoaderManifest> {
             .join(mc_version)
             .expect("The full Purpur manifest URL should be able to joined with the given Minecraft version string");
 
-    let purpur_manifest = fetch_json_manifest(purpur_url.as_str())?;
+    let purpur_manifest = net::fetch_json_manifest(purpur_url.as_str())?;
 
     Ok(LoaderManifest::Purpur(purpur_manifest))
 }
@@ -437,7 +453,7 @@ impl ForgeRecommendations {
 }
 
 fn fetch_forge_recommendations() -> eros::Result<ForgeRecommendations> {
-    let recommendations = fetch_json_manifest(FORGE_RECOMMENDATIONS_URL)?;
+    let recommendations = net::fetch_json_manifest(FORGE_RECOMMENDATIONS_URL)?;
 
     Ok(recommendations)
 }

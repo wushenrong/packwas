@@ -2,18 +2,14 @@
 //
 // SPDX-License-Identifier: MIT
 
-pub mod packwas;
-
 use clap::{Parser, Subcommand};
 
-use crate::packwas::cli::{
-    GlobalOptions,
-    init::{InitOptions, init},
-};
+use packwas::cli;
+use packwas::cli::{GlobalOptions, InitOptions};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
-pub struct Cli {
+struct Cli {
     #[command(flatten)]
     global: GlobalOptions,
 
@@ -22,15 +18,21 @@ pub struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
-pub enum Commands {
+enum Commands {
     /// Initialize a packwiz modpack
     Init(InitOptions),
+
+    Refresh {
+        #[arg(long)]
+        build: bool,
+    },
 }
 
 fn main() -> eros::Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Init(options) => init(cli.global, options),
+        Commands::Init(options) => cli::init(cli.global, options),
+        Commands::Refresh { build } => cli::refresh(cli.global, build),
     }
 }

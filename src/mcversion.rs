@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::packwas::net::fetch_json_manifest;
+use crate::net;
 
 const MC_VERSIONS_MANIFEST_URL: &str =
     "https://launchermeta.mojang.com/mc/game/version_manifest.json";
@@ -47,7 +47,7 @@ pub struct MCVersion {
 }
 
 pub fn fetch_minecraft_versions() -> eros::Result<MCVersionManifest> {
-    let mc_version_manifest = fetch_json_manifest(MC_VERSIONS_MANIFEST_URL)?;
+    let mc_version_manifest = net::fetch_json_manifest(MC_VERSIONS_MANIFEST_URL)?;
 
     Ok(mc_version_manifest)
 }

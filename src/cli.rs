@@ -2,9 +2,14 @@ use std::path::PathBuf;
 
 use clap::Args;
 
-use crate::packwas::formats::pack::DEFAULT_PACK_FILE;
+use crate::formats::pack::DEFAULT_PACK_FILE;
 
-pub mod init;
+mod init;
+mod refresh;
+
+pub use crate::cli::init::{InitOptions, init};
+pub use crate::cli::refresh::refresh;
+
 #[derive(Debug, Args)]
 #[clap(next_help_heading = "Global Options")]
 pub struct GlobalOptions {

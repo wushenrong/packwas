@@ -1,21 +1,22 @@
 use std::env;
-use std::fs::File;
-use std::io::{BufReader, BufWriter};
 use std::path::{Component, PathBuf};
 use std::str::FromStr;
 
 use clap::Args;
 use inquire::Text;
 
-use crate::packwas::{
-    cli::GlobalOptions,
-    formats::{
-        index::IndexFile,
-        pack::{DEFAULT_PACK_INDEX_FILE, DEFAULT_PACK_VERSION, PackFileBuilder},
-    },
-    loaders::{LoaderManifest, Loaders},
-    mcversion::fetch_minecraft_versions,
+use crate::cli::GlobalOptions;
+
+use crate::formats::index;
+use crate::formats::index::IndexFile;
+
+use crate::formats::pack;
+use crate::formats::pack::{
+    DEFAULT_PACK_INDEX_FILE, DEFAULT_PACK_VERSION, PackFile, PackFileBuilder,
 };
+
+use crate::loaders::{LoaderManifest, Loaders};
+use crate::mcversion;
 
 #[derive(Debug, Args)]
 pub struct InitOptions {
@@ -53,7 +54,7 @@ pub struct InitOptions {
 
 #[derive(Debug, Args)]
 #[group(required = false, multiple = false)]
-pub struct MCVersionOptions {
+struct MCVersionOptions {
     /// Automatically use the latest version of Minecraft
     #[arg(short, long)]
     latest: bool,
@@ -65,6 +66,7 @@ pub struct MCVersionOptions {
 
 pub fn init(globals: GlobalOptions, init_opts: InitOptions) -> eros::Result<()> {
     let pack_file_path = PathBuf::from(globals.pack_file);
+    let index_file_path = PathBuf::from(init_opts.index_file);
 
     if !init_opts.force && pack_file_path.exists() {
         return Err(eros::error!(
@@ -72,7 +74,17 @@ pub fn init(globals: GlobalOptions, init_opts: InitOptions) -> eros::Result<()> 
         ));
     }
 
+    let mut index_config = get_index_config(&index_file_path)?;
+
     if globals.yes {
+        index_config.refresh(&pack_file_path, &index_file_path, true)?;
+        index::write_index_to_file(&index_config, &index_file_path)?;
+
+        let mut pack_config = PackFile::new();
+
+        pack_config.update_index_file_hash(true)?;
+        pack::write_modpack_to_file(&pack_config, &pack_file_path)?;
+
         return Ok(());
     }
 
@@ -82,27 +94,8 @@ pub fn init(globals: GlobalOptions, init_opts: InitOptions) -> eros::Result<()> 
     let mc_version = get_mc_version(init_opts.mc_version)?;
     let mod_loader = get_mod_loader(init_opts.loader)?;
 
-    let index_file_path = PathBuf::from(DEFAULT_PACK_INDEX_FILE);
-
-    let mut index_config = if index_file_path.exists() {
-        let index_file = File::open(&index_file_path)?;
-        let mut index_file_reader = BufReader::new(index_file);
-
-        IndexFile::from_reader(&mut index_file_reader)?
-    } else {
-        File::create_new(&index_file_path)?;
-        IndexFile::new()
-    };
-
     index_config.refresh(&pack_file_path, &index_file_path, true)?;
-
-    let index_file = File::options()
-        .write(true)
-        .truncate(true)
-        .open(&index_file_path)?;
-    let mut index_file_buffer = BufWriter::new(index_file);
-
-    index_config.to_writer(&mut index_file_buffer)?;
+    index::write_index_to_file(&index_config, &index_file_path)?;
 
     let pack_builder = PackFileBuilder::new()
         .index(index_file_path)
@@ -125,17 +118,20 @@ pub fn init(globals: GlobalOptions, init_opts: InitOptions) -> eros::Result<()> 
         }
     };
 
-    let pack_file = match File::create_new(&pack_file_path) {
-        Ok(file) => file,
-        Err(_) => File::create(&pack_file_path)?,
-    };
-    let mut pack_file_buffer = BufWriter::new(pack_file);
-
     pack_config.update_index_file_hash(true)?;
-
-    pack_config.to_writer(&mut pack_file_buffer)?;
+    pack::write_modpack_to_file(&pack_config, &pack_file_path)?;
 
     Ok(())
+}
+
+fn get_index_config(index_file_path: &PathBuf) -> eros::Result<IndexFile> {
+    let index_config = if index_file_path.exists() {
+        index::read_index_from_file(&index_file_path)?
+    } else {
+        IndexFile::new()
+    };
+
+    Ok(index_config)
 }
 
 fn get_pack_name(name: Option<String>) -> eros::Result<String> {
@@ -175,7 +171,7 @@ fn get_pack_version(version: Option<String>) -> eros::Result<String> {
 }
 
 fn get_mc_version(mc_version_options: MCVersionOptions) -> eros::Result<String> {
-    let mc_version_manifest = fetch_minecraft_versions()?;
+    let mc_version_manifest = mcversion::fetch_minecraft_versions()?;
 
     if mc_version_options.snapshot {
         return Ok(mc_version_manifest
@@ -217,8 +213,9 @@ fn get_mod_loader_version(
     let loader_manifest = LoaderManifest::get_mod_loader_versions(&mod_loader, &mc_version)?;
     let latest_loader = loader_manifest.get_latest_release_version(&mc_version)?;
 
-    let Some(version) = loader_version else {
-        return prompt_with_default(format!("{mod_loader} version:").as_str(), &latest_loader);
+    let version = match loader_version {
+        Some(ver) => ver,
+        None => prompt_with_default(format!("{mod_loader} version:").as_str(), &latest_loader)?,
     };
 
     eros::ensure!(

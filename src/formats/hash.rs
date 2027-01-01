@@ -2,16 +2,15 @@
 //
 // SPDX-License-Identifier: MIT
 
-use std::{
-    fs::File,
-    io::{BufReader, Read},
-    path::Path,
-};
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::Path;
+
+use eros::context;
+use serde::{Deserialize, Serialize};
 
 use digest::{Digest, DynDigest};
-use eros::context;
 use md5::Md5;
-use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};
 
